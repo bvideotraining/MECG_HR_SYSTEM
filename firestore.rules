@@ -1,0 +1,1056 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function actionFlag(action) {
+      return action == 'view' ? 'v'
+        : action == 'create' ? 'c'
+        : action == 'edit' ? 'e'
+        : action == 'approve' ? 'a'
+        : action == 'export' ? 'x'
+        : action == 'private' ? 'p'
+        : action == 'face' ? 'f'
+        : '';
+    }
+
+    function hasPerm(moduleKey, action) {
+      return isSignedIn()
+        && request.auth.token.perms is map
+        && moduleKey in request.auth.token.perms
+        && (
+          (request.auth.token.perms[moduleKey] is string
+            && request.auth.token.perms[moduleKey].matches('.*' + actionFlag(action) + '.*'))
+          || (request.auth.token.perms[moduleKey] is map
+            && action in request.auth.token.perms[moduleKey]
+            && request.auth.token.perms[moduleKey][action] == true)
+        );
+    }
+
+    function hasScope(moduleKey, allowedScopes) {
+      return isSignedIn()
+        && request.auth.token.perms is map
+        && moduleKey in request.auth.token.perms
+        && (
+          (request.auth.token.perms[moduleKey] is string
+            && (
+              ('all' in allowedScopes && request.auth.token.perms[moduleKey].matches('.*4$'))
+              || ('dept' in allowedScopes && request.auth.token.perms[moduleKey].matches('.*3$'))
+              || ('team' in allowedScopes && request.auth.token.perms[moduleKey].matches('.*2$'))
+              || ('own' in allowedScopes && request.auth.token.perms[moduleKey].matches('.*1$'))
+            ))
+          || (request.auth.token.perms[moduleKey] is map
+            && 'scope' in request.auth.token.perms[moduleKey]
+            && request.auth.token.perms[moduleKey].scope in allowedScopes)
+        );
+    }
+
+    function isSelfEmployee(empId) {
+      return isSignedIn()
+        && 'empId' in request.auth.token
+        && request.auth.token.empId == empId;
+    }
+
+    function hasPrivateEmployeeAccess() {
+      return hasPerm('employees', 'private');
+    }
+
+    function validOptString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // --- Validation Blueprints ---
+    function isValidEmployee(data) {
+      return data.keys().hasAll(['empNo', 'nameEn', 'nameAr', 'workEmail', 'status'])
+        && data.keys().hasOnly([
+          'empNo', 'nameEn', 'nameAr', 'photo', 'gender', 'birthDate',
+          'workEmail', 'phone', 'deptId', 'titleId', 'levelId', 'typeId',
+          'managerId', 'hireDate', 'probationEnd', 'status',
+          'terminationDate', 'terminationReason', 'userId',
+          'createdAt', 'updatedAt'
+        ])
+        && data.empNo is string && data.empNo.size() >= 1 && data.empNo.size() <= 32
+        && data.nameEn is string && data.nameEn.size() >= 1 && data.nameEn.size() <= 160
+        && data.nameAr is string && data.nameAr.size() >= 1 && data.nameAr.size() <= 160
+        && data.workEmail is string && data.workEmail.size() >= 3 && data.workEmail.size() <= 254
+        && data.status in ['ACTIVE', 'ON_LEAVE', 'TERMINATED', 'DRAFT']
+        && validOptString(data, 'photo', 500)
+        && validOptString(data, 'gender', 16)
+        && validOptString(data, 'birthDate', 20)
+        && validOptString(data, 'phone', 40)
+        && validOptString(data, 'deptId', 128)
+        && validOptString(data, 'titleId', 128)
+        && validOptString(data, 'levelId', 128)
+        && validOptString(data, 'typeId', 128)
+        && validOptString(data, 'managerId', 128)
+        && validOptString(data, 'hireDate', 20)
+        && validOptString(data, 'probationEnd', 20)
+        && validOptString(data, 'terminationDate', 20)
+        && validOptString(data, 'terminationReason', 500)
+        && validOptString(data, 'userId', 128)
+        && validOptString(data, 'createdAt', 40)
+        && validOptString(data, 'updatedAt', 40);
+    }
+
+    function isValidEmployeePrivate(data) {
+      return data.keys().hasAll(['empId'])
+        && data.keys().hasOnly([
+          'empId', 'nationalId', 'passportNo', 'bankName', 'bankAccount',
+          'iban', 'address', 'emergencyContactName', 'emergencyContactPhone',
+          'updatedAt'
+        ])
+        && data.empId is string && data.empId.size() <= 128
+        && validOptString(data, 'nationalId', 64)
+        && validOptString(data, 'passportNo', 64)
+        && validOptString(data, 'bankName', 160)
+        && validOptString(data, 'bankAccount', 80)
+        && validOptString(data, 'iban', 64)
+        && validOptString(data, 'address', 500)
+        && validOptString(data, 'emergencyContactName', 160)
+        && validOptString(data, 'emergencyContactPhone', 40)
+        && validOptString(data, 'updatedAt', 40);
+    }
+
+    function isValidDepartment(data) {
+      return data.keys().hasAll(['code', 'nameEn', 'nameAr', 'active'])
+        && data.keys().hasOnly(['code', 'nameEn', 'nameAr', 'parentId', 'headEmpId', 'active'])
+        && data.code is string && data.code.size() <= 32
+        && data.nameEn is string && data.nameEn.size() <= 120
+        && data.nameAr is string && data.nameAr.size() <= 120
+        && validOptString(data, 'parentId', 128)
+        && validOptString(data, 'headEmpId', 128)
+        && data.active is bool;
+    }
+
+    function isValidJobTitle(data) {
+      return data.keys().hasAll(['code', 'nameEn', 'nameAr', 'active'])
+        && data.keys().hasOnly(['code', 'nameEn', 'nameAr', 'deptId', 'levelId', 'active'])
+        && data.code is string && data.code.size() <= 32
+        && data.nameEn is string && data.nameEn.size() <= 120
+        && data.nameAr is string && data.nameAr.size() <= 120
+        && validOptString(data, 'deptId', 128)
+        && validOptString(data, 'levelId', 128)
+        && data.active is bool;
+    }
+
+    function isValidJobLevel(data) {
+      return data.keys().hasAll(['rank', 'gradeName', 'nameEn', 'nameAr', 'active'])
+        && data.keys().hasOnly(['rank', 'gradeName', 'nameEn', 'nameAr', 'active'])
+        && data.rank is number
+        && data.gradeName is string && data.gradeName.size() <= 64
+        && data.nameEn is string && data.nameEn.size() <= 120
+        && data.nameAr is string && data.nameAr.size() <= 120
+        && data.active is bool;
+    }
+
+    function isValidJobType(data) {
+      return data.keys().hasAll(['code', 'nameEn', 'nameAr', 'active'])
+        && data.keys().hasOnly(['code', 'nameEn', 'nameAr', 'active'])
+        && data.code is string && data.code.size() <= 32
+        && data.nameEn is string && data.nameEn.size() <= 120
+        && data.nameAr is string && data.nameAr.size() <= 120
+        && data.active is bool;
+    }
+
+    // --- Collection Rules ---
+
+    // Module Registry: readable by signed-in users; mutations go through server Admin SDK
+    match /moduleRegistry/{moduleId} {
+      allow get: if isSignedIn() && isValidId(moduleId);
+      allow list: if isSignedIn();
+      allow write: if false;
+    }
+
+    // Roles: readable by users with admin/users view; writes server-side only (rebuilds claims)
+    match /roles/{roleId} {
+      allow get: if isSignedIn() && isValidId(roleId) && (hasPerm('users', 'view') || hasPerm('employees', 'view'));
+      allow list: if isSignedIn() && (hasPerm('users', 'view') || hasPerm('employees', 'view'));
+      allow write: if false;
+    }
+
+    // Users: self or users.view permission can read; writes server-side only (rebuilds claims)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || hasPerm('users', 'view'));
+      allow list: if isSignedIn() && hasPerm('users', 'view');
+      allow write: if false;
+    }
+
+    // Employees (public directory fields only; PII isolated in employeesPrivate)
+    match /employees/{empId} {
+      allow get: if isSignedIn() && isValidId(empId) && (
+        isSelfEmployee(empId)
+        || (hasPerm('employees', 'view') && hasScope('employees', ['all', 'dept', 'team']))
+      );
+      allow list: if isSignedIn() && hasPerm('employees', 'view');
+      allow create: if isSignedIn() && isValidId(empId) && hasPerm('employees', 'create') && isValidEmployee(incoming());
+      allow update: if isSignedIn() && isValidId(empId) && hasPerm('employees', 'edit') && isValidEmployee(incoming())
+        && incoming().empNo == existing().empNo;
+      allow delete: if false;
+    }
+
+    // Employees Private: strictly restricted to employees.private permission
+    match /employeesPrivate/{empId} {
+      allow get: if isSignedIn() && isValidId(empId) && hasPrivateEmployeeAccess();
+      allow list: if isSignedIn() && hasPrivateEmployeeAccess();
+      allow create: if isSignedIn() && isValidId(empId) && hasPrivateEmployeeAccess() && hasPerm('employees', 'edit') && isValidEmployeePrivate(incoming());
+      allow update: if isSignedIn() && isValidId(empId) && hasPrivateEmployeeAccess() && hasPerm('employees', 'edit') && isValidEmployeePrivate(incoming())
+        && incoming().empId == existing().empId;
+      allow delete: if false;
+    }
+
+    // Employee Docs
+    match /employeeDocs/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) && (
+        isSelfEmployee(existing().empId)
+        || hasPerm('employees', 'view')
+      );
+      allow list: if isSignedIn() && hasPerm('employees', 'view');
+      allow write: if false;
+    }
+
+    // Organization Data
+    match /departments/{deptId} {
+      allow get: if isSignedIn() && isValidId(deptId);
+      allow list: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(deptId) && hasPerm('org', 'create') && isValidDepartment(incoming());
+      allow update: if isSignedIn() && isValidId(deptId) && hasPerm('org', 'edit') && isValidDepartment(incoming());
+      allow delete: if false;
+    }
+
+    match /jobTitles/{titleId} {
+      allow get: if isSignedIn() && isValidId(titleId);
+      allow list: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(titleId) && hasPerm('org', 'create') && isValidJobTitle(incoming());
+      allow update: if isSignedIn() && isValidId(titleId) && hasPerm('org', 'edit') && isValidJobTitle(incoming());
+      allow delete: if false;
+    }
+
+    match /jobLevels/{levelId} {
+      allow get: if isSignedIn() && isValidId(levelId);
+      allow list: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(levelId) && hasPerm('org', 'create') && isValidJobLevel(incoming());
+      allow update: if isSignedIn() && isValidId(levelId) && hasPerm('org', 'edit') && isValidJobLevel(incoming());
+      allow delete: if false;
+    }
+
+    match /jobTypes/{typeId} {
+      allow get: if isSignedIn() && isValidId(typeId);
+      allow list: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(typeId) && hasPerm('org', 'create') && isValidJobType(incoming());
+      allow update: if isSignedIn() && isValidId(typeId) && hasPerm('org', 'edit') && isValidJobType(incoming());
+      allow delete: if false;
+    }
+
+    // Webhooks: readable by users admin; written server-side only
+    match /webhooks/{webhookId} {
+      allow get: if isSignedIn() && isValidId(webhookId) && hasPerm('users', 'view');
+      allow list: if isSignedIn() && hasPerm('users', 'view');
+      allow write: if false;
+    }
+
+    // Server-only collections: SSO codes, Audit logs, Counters
+    match /ssoCodes/{codeId} {
+      allow read, write: if false;
+    }
+
+    match /auditLogs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && hasPerm('users', 'view');
+      allow list: if isSignedIn() && hasPerm('users', 'view');
+      allow write: if false;
+    }
+
+    match /counters/{counterId} {
+      allow read, write: if false;
+    }
+
+    // --- Onboarding Helpers ---
+    function isOnboardingAdminOrHr() {
+      return isSignedIn() && hasPerm('onboarding', 'view') && hasScope('onboarding', ['all']);
+    }
+
+    function isOnboardingTeamManager() {
+      return isSignedIn() && hasPerm('onboarding', 'view') && hasScope('onboarding', ['team', 'dept', 'all']);
+    }
+
+    function caseBelongsToSelf(caseId) {
+      return isSignedIn()
+        && isValidId(caseId)
+        && exists(/databases/$(database)/documents/onboardingCases/$(caseId))
+        && isSelfEmployee(get(/databases/$(database)/documents/onboardingCases/$(caseId)).data.empId);
+    }
+
+    function canReadOnboardingCase(data) {
+      return isOnboardingAdminOrHr()
+        || (isSignedIn() && isSelfEmployee(data.empId))
+        || (isOnboardingTeamManager() && 'empId' in request.auth.token && data.managerId == request.auth.token.empId);
+    }
+
+    function canReadByCaseId(caseId) {
+      return isOnboardingAdminOrHr()
+        || caseBelongsToSelf(caseId)
+        || (isOnboardingTeamManager()
+          && isValidId(caseId)
+          && exists(/databases/$(database)/documents/onboardingCases/$(caseId))
+          && 'empId' in request.auth.token
+          && get(/databases/$(database)/documents/onboardingCases/$(caseId)).data.managerId == request.auth.token.empId);
+    }
+
+    // --- Onboarding Collections (prefix onboarding*) ---
+    match /onboardingTemplates/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('onboarding', 'view') && hasScope('onboarding', ['team', 'dept', 'all']);
+      allow write: if false;
+    }
+
+    match /onboardingTemplateTasks/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('onboarding', 'view') && hasScope('onboarding', ['team', 'dept', 'all']);
+      allow write: if false;
+    }
+
+    match /onboardingCases/{caseId} {
+      allow get: if isSignedIn() && isValidId(caseId) && canReadOnboardingCase(existing());
+      allow list: if isSignedIn() && hasPerm('onboarding', 'view') && (
+        hasScope('onboarding', ['all', 'dept', 'team'])
+        || isSelfEmployee(existing().empId)
+      );
+      allow write: if false;
+    }
+
+    match /onboardingTasks/{taskId} {
+      allow get: if isSignedIn() && isValidId(taskId) && canReadByCaseId(existing().caseId);
+      allow list: if isSignedIn() && hasPerm('onboarding', 'view') && hasScope('onboarding', ['all', 'dept', 'team']);
+      allow write: if false;
+    }
+
+    match /onboardingDocTypes/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('onboarding', 'view');
+      allow write: if false;
+    }
+
+    match /onboardingDocs/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) && canReadByCaseId(existing().caseId);
+      allow list: if isSignedIn() && hasPerm('onboarding', 'view') && hasScope('onboarding', ['all', 'dept', 'team']);
+      // NEW_HIRE can only upload their own document fields; verification/rejection/expiry status changes are server-only
+      allow update: if isSignedIn()
+        && isValidId(docId)
+        && caseBelongsToSelf(existing().caseId)
+        && incoming().caseId == existing().caseId
+        && incoming().docTypeId == existing().docTypeId
+        && incoming().status == 'UPLOADED'
+        && existing().status in ['MISSING', 'REJECTED', 'UPLOADED']
+        && incoming().diff(existing()).affectedKeys().hasOnly(['fileUrl', 'fileName', 'status', 'expiryDate', 'submittedData', 'uploadedBy', 'uploadedAt'])
+        && incoming().uploadedBy == request.auth.uid
+        && validOptString(incoming(), 'fileUrl', 1000)
+        && validOptString(incoming(), 'fileName', 200)
+        && validOptString(incoming(), 'expiryDate', 20);
+      allow create, delete: if false;
+    }
+
+    match /onboardingContractTemplates/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('onboarding', 'view') && hasScope('onboarding', ['team', 'dept', 'all']);
+      allow write: if false;
+    }
+
+    match /onboardingContracts/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) && canReadByCaseId(existing().caseId);
+      allow list: if isSignedIn() && hasPerm('onboarding', 'view') && hasScope('onboarding', ['all', 'dept', 'team']);
+      allow write: if false;
+    }
+
+    match /onboardingPolicies/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('onboarding', 'view');
+      allow write: if false;
+    }
+
+    match /onboardingAcks/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) && canReadByCaseId(existing().caseId);
+      allow list: if isSignedIn() && hasPerm('onboarding', 'view') && hasScope('onboarding', ['all', 'dept', 'team']);
+      allow create: if isSignedIn()
+        && isValidId(docId)
+        && caseBelongsToSelf(incoming().caseId)
+        && incoming().keys().hasAll(['caseId', 'policyId', 'empId', 'acknowledgedAt', 'acknowledgedBy'])
+        && incoming().keys().hasOnly(['caseId', 'policyId', 'empId', 'acknowledgedName', 'acknowledgedAt', 'acknowledgedBy'])
+        && isSelfEmployee(incoming().empId)
+        && incoming().acknowledgedBy == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /onboardingAssetCategories/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('onboarding', 'view');
+      allow write: if false;
+    }
+
+    match /onboardingAssets/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) && canReadByCaseId(existing().caseId);
+      allow list: if isSignedIn() && hasPerm('onboarding', 'view') && hasScope('onboarding', ['all', 'dept', 'team']);
+      allow write: if false;
+    }
+
+    match /onboardingSchedule/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) && canReadByCaseId(existing().caseId);
+      allow list: if isSignedIn() && hasPerm('onboarding', 'view') && hasScope('onboarding', ['all', 'dept', 'team']);
+      allow write: if false;
+    }
+
+    match /onboardingCheckins/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) && canReadByCaseId(existing().caseId);
+      allow list: if isSignedIn() && hasPerm('onboarding', 'view') && hasScope('onboarding', ['all', 'dept', 'team']);
+      allow write: if false;
+    }
+
+    match /onboardingSettings/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('onboarding', 'view');
+      allow write: if false;
+    }
+
+    // Notifications (for top-bar bell)
+    match /notifications/{notifId} {
+      allow get: if isSignedIn() && isValidId(notifId) && (
+        existing().userId == request.auth.uid
+        || (isSelfEmployee(existing().empId))
+        || hasPerm('users', 'view')
+      );
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+      allow update: if isSignedIn()
+        && isValidId(notifId)
+        && existing().userId == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow create, delete: if false;
+    }
+
+    // --- Attendance Collections ---
+    function isAttendanceAdmin() {
+      return isSignedIn() && hasPerm('attendance', 'view') && hasScope('attendance', ['all']);
+    }
+
+    function isAttendanceManager() {
+      return isSignedIn() && hasPerm('attendance', 'view') && hasScope('attendance', ['team', 'dept', 'all']);
+    }
+
+    match /attendanceSites/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('attendance', 'view');
+      allow write: if false;
+    }
+
+    match /attendanceDevices/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) && (
+        isAttendanceAdmin()
+        || (isSignedIn() && 'empId' in request.auth.token && existing().empId == request.auth.token.empId)
+      );
+      allow list: if isSignedIn() && isAttendanceManager();
+      allow write: if false;
+    }
+
+    // Face profiles strictly restricted to attendance.face permission
+    match /attendanceFaceProfiles/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) && hasPerm('attendance', 'face');
+      allow list: if isSignedIn() && hasPerm('attendance', 'face');
+      allow write: if false;
+    }
+
+    // Raw punches, computed days, reviews, and periods: server-only writes
+    match /attendancePunches/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) && (
+        isAttendanceManager()
+        || isSelfEmployee(existing().empId)
+      );
+      allow list: if isSignedIn() && hasPerm('attendance', 'view') && (
+        hasScope('attendance', ['all', 'dept', 'team'])
+        || isSelfEmployee(existing().empId)
+      );
+      allow write: if false;
+    }
+
+    match /attendanceDays/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) && (
+        isAttendanceManager()
+        || isSelfEmployee(existing().empId)
+      );
+      allow list: if isSignedIn() && hasPerm('attendance', 'view') && (
+        hasScope('attendance', ['all', 'dept', 'team'])
+        || isSelfEmployee(existing().empId)
+      );
+      allow write: if false;
+    }
+
+    match /attendanceSchedules/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('attendance', 'view');
+      allow write: if false;
+    }
+
+    match /attendanceAssignments/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('attendance', 'view');
+      allow write: if false;
+    }
+
+    match /attendanceOvertime/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) && (
+        isAttendanceManager()
+        || isSelfEmployee(existing().empId)
+      );
+      allow list: if isSignedIn() && hasPerm('attendance', 'view') && (
+        hasScope('attendance', ['all', 'dept', 'team'])
+        || isSelfEmployee(existing().empId)
+      );
+      allow write: if false;
+    }
+
+    match /attendanceReviews/{docId} {
+      allow get, list: if isSignedIn() && isAttendanceManager();
+      allow write: if false;
+    }
+
+    match /attendanceCorrections/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) && (
+        isAttendanceManager()
+        || isSelfEmployee(existing().empId)
+      );
+      allow list: if isSignedIn() && hasPerm('attendance', 'view') && (
+        hasScope('attendance', ['all', 'dept', 'team'])
+        || isSelfEmployee(existing().empId)
+      );
+      allow write: if false;
+    }
+
+    match /attendanceAllocations/{docId} {
+      allow get, list: if isSignedIn() && isAttendanceManager();
+      allow write: if false;
+    }
+
+    match /attendancePeriods/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('attendance', 'view');
+      allow write: if false;
+    }
+
+    match /attendanceSettings/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('attendance', 'view');
+      allow write: if false;
+    }
+
+    // --- Time Off (Leave) Module Rules ---
+    // Server-side Admin SDK handles all ledger, balance, approval step, and status mutations.
+    function isLeaveHr() {
+      return isSuperAdmin() || (hasPerm('leave', 'view') && hasScope('leave', ['all']));
+    }
+
+    function isLeaveManager() {
+      return isLeaveHr() || (hasPerm('leave', 'approve') && hasScope('leave', ['dept', 'team', 'all']));
+    }
+
+    match /leaveTypes/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('leave', 'view');
+      allow write: if false;
+    }
+
+    match /leavePolicies/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('leave', 'view');
+      allow write: if false;
+    }
+
+    match /leaveSettings/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('leave', 'view');
+      allow write: if false;
+    }
+
+    match /holidayCalendar/{docId} {
+      allow get, list: if isSignedIn() && (hasPerm('leave', 'view') || hasPerm('attendance', 'view'));
+      allow write: if false;
+    }
+
+    match /leaveBalances/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) && (
+        isLeaveHr()
+        || isLeaveManager()
+        || isSelfEmployee(existing().empId)
+      );
+      allow list: if isSignedIn() && hasPerm('leave', 'view') && (
+        hasScope('leave', ['all', 'dept', 'team'])
+        || isSelfEmployee(existing().empId)
+      );
+      allow write: if false;
+    }
+
+    match /leaveLedger/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) && (
+        isLeaveHr()
+        || isSelfEmployee(existing().empId)
+      );
+      allow list: if isSignedIn() && hasPerm('leave', 'view') && (
+        hasScope('leave', ['all'])
+        || isSelfEmployee(existing().empId)
+      );
+      allow write: if false;
+    }
+
+    match /leaveRequests/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) && (
+        isLeaveHr()
+        || isLeaveManager()
+        || isSelfEmployee(existing().empId)
+        || (existing().delegateEmpId != null && isSelfEmployee(existing().delegateEmpId))
+      );
+      allow list: if isSignedIn() && hasPerm('leave', 'view') && (
+        hasScope('leave', ['all', 'dept', 'team'])
+        || isSelfEmployee(existing().empId)
+      );
+      allow write: if false;
+    }
+
+    match /leaveDelegations/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('leave', 'view') && (
+        isLeaveHr()
+        || isSelfEmployee(existing().managerEmpId)
+        || isSelfEmployee(existing().delegateEmpId)
+      );
+      allow write: if false;
+    }
+
+    match /leaveBlackouts/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('leave', 'view');
+      allow write: if false;
+    }
+
+    match /leaveCoverageRules/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('leave', 'view');
+      allow write: if false;
+    }
+
+    match /leavePlans/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('leave', 'view') && (
+        hasScope('leave', ['all', 'dept', 'team'])
+        || isSelfEmployee(existing().empId)
+      );
+      allow write: if false;
+    }
+
+    match /leaveCompOff/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('leave', 'view') && (
+        hasScope('leave', ['all', 'dept', 'team'])
+        || isSelfEmployee(existing().empId)
+      );
+      allow write: if false;
+    }
+
+    match /leaveEncashments/{docId} {
+      allow get, list: if isSignedIn() && isLeaveHr();
+      allow write: if false;
+    }
+
+    // --- Shifts & Rosters Module (server-only writes, scoped reads) ---
+    function isShiftsHr() {
+      return hasPerm('shifts', 'view') && hasScope('shifts', ['all']);
+    }
+
+    match /shiftTemplates/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('shifts', 'view');
+      allow write: if false;
+    }
+
+    match /shiftPatterns/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('shifts', 'view');
+      allow write: if false;
+    }
+
+    match /shiftCrews/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('shifts', 'view');
+      allow write: if false;
+    }
+
+    match /shiftRosters/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('shifts', 'view');
+      allow write: if false;
+    }
+
+    match /shiftAssignments/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('shifts', 'view') && (
+        isShiftsHr()
+        || hasScope('shifts', ['dept', 'team'])
+        || isSelfEmployee(existing().empId)
+      );
+      allow write: if false;
+    }
+
+    match /shiftDemand/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('shifts', 'view') && hasScope('shifts', ['all', 'dept', 'team']);
+      allow write: if false;
+    }
+
+    match /shiftEmpSkills/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('shifts', 'view') && (
+        hasScope('shifts', ['all', 'dept', 'team'])
+        || isSelfEmployee(existing().empId)
+      );
+      allow write: if false;
+    }
+
+    match /shiftSwaps/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('shifts', 'view') && (
+        hasScope('shifts', ['all', 'dept', 'team'])
+        || isSelfEmployee(existing().requesterEmpId)
+        || isSelfEmployee(existing().targetEmpId)
+      );
+      allow write: if false;
+    }
+
+    match /shiftOpenShifts/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('shifts', 'view');
+      allow write: if false;
+    }
+
+    match /shiftRules/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('shifts', 'view');
+      allow write: if false;
+    }
+
+    match /shiftSeasons/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('shifts', 'view');
+      allow write: if false;
+    }
+
+    match /shiftSettings/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('shifts', 'view');
+      allow write: if false;
+    }
+
+    // --- HR Helpdesk Module (server-only writes, scoped reads) ---
+    function isHelpdeskAgent() {
+      return isSignedIn() && hasPerm('helpdesk', 'view') && hasScope('helpdesk', ['all']);
+    }
+
+    function isHelpdeskConfidential() {
+      return isSignedIn()
+        && request.auth.token.perms is map
+        && 'helpdesk' in request.auth.token.perms
+        && request.auth.token.perms.helpdesk is map
+        && request.auth.token.perms.helpdesk.confidential == true;
+    }
+
+    match /helpSettings/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('helpdesk', 'view');
+      allow write: if false;
+    }
+
+    match /helpQueues/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('helpdesk', 'view');
+      allow write: if false;
+    }
+
+    match /helpCategories/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('helpdesk', 'view');
+      allow write: if false;
+    }
+
+    match /helpSlaPolicies/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('helpdesk', 'view');
+      allow write: if false;
+    }
+
+    match /helpLetterTypes/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('helpdesk', 'view');
+      allow write: if false;
+    }
+
+    match /helpLetterTemplates/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('helpdesk', 'view');
+      allow write: if false;
+    }
+
+    match /helpServices/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('helpdesk', 'view');
+      allow write: if false;
+    }
+
+    match /helpArticles/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('helpdesk', 'view');
+      allow write: if false;
+    }
+
+    match /helpCannedReplies/{docId} {
+      allow get, list: if isSignedIn() && isHelpdeskAgent();
+      allow write: if false;
+    }
+
+    match /helpAnnouncements/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('helpdesk', 'view');
+      allow write: if false;
+    }
+
+    match /helpRequests/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) && (
+        (existing().kind == 'GRIEVANCE' && (isHelpdeskConfidential() || isSelfEmployee(existing().requesterEmpId)))
+        || (existing().kind != 'GRIEVANCE' && (isHelpdeskAgent() || isSelfEmployee(existing().requesterEmpId)))
+      );
+      allow list: if isSignedIn() && hasPerm('helpdesk', 'view') && (
+        (existing().kind == 'GRIEVANCE' && (isHelpdeskConfidential() || isSelfEmployee(existing().requesterEmpId)))
+        || (existing().kind != 'GRIEVANCE' && (isHelpdeskAgent() || isSelfEmployee(existing().requesterEmpId)))
+      );
+      allow write: if false;
+    }
+
+    match /helpMessages/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('helpdesk', 'view') && (
+        isHelpdeskAgent()
+        || isHelpdeskConfidential()
+        || existing().visibility == 'PUBLIC'
+      );
+      allow write: if false;
+    }
+
+    match /helpLetters/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('helpdesk', 'view') && (
+        isHelpdeskAgent()
+        || isSelfEmployee(existing().employeeId)
+      );
+      allow write: if false;
+    }
+
+    // --- Compensation & Benefits Module (server-only writes, strict salary & insurance gates) ---
+    function hasBenSalary() {
+      return isSignedIn()
+        && request.auth.token.perms is map
+        && 'benefits' in request.auth.token.perms
+        && request.auth.token.perms.benefits is map
+        && request.auth.token.perms.benefits.salary == true;
+    }
+
+    function hasBenInsurance() {
+      return hasBenSalary()
+        || (isSignedIn()
+          && request.auth.token.perms is map
+          && 'benefits' in request.auth.token.perms
+          && request.auth.token.perms.benefits is map
+          && request.auth.token.perms.benefits.insurance == true);
+    }
+
+    match /benSettings/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('benefits', 'view');
+      allow write: if false;
+    }
+    match /benGrades/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('benefits', 'view');
+      allow write: if false;
+    }
+    match /benComponents/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('benefits', 'view');
+      allow write: if false;
+    }
+    match /benRateCards/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('benefits', 'view');
+      allow write: if false;
+    }
+    match /benOvertimePolicies/{docId} {
+      allow get, list: if isSignedIn() && (hasPerm('benefits', 'view') || hasPerm('shifts', 'view') || hasPerm('attendance', 'view'));
+      allow write: if false;
+    }
+    match /benPlans/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('benefits', 'view');
+      allow write: if false;
+    }
+    match /benBonusPlans/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('benefits', 'view');
+      allow write: if false;
+    }
+    match /benMedicalPlans/{docId} {
+      allow get, list: if isSignedIn() && hasBenInsurance();
+      allow write: if false;
+    }
+    match /benInsuranceRates/{docId} {
+      allow get, list: if isSignedIn() && hasBenInsurance();
+      allow write: if false;
+    }
+    match /benSocialEnrollments/{docId} {
+      allow get, list: if isSignedIn() && hasBenInsurance();
+      allow write: if false;
+    }
+    match /benMedicalEnrollments/{docId} {
+      allow get, list: if isSignedIn() && hasBenInsurance();
+      allow write: if false;
+    }
+    match /benPackages/{docId} {
+      allow get, list: if isSignedIn() && hasBenSalary();
+      allow write: if false;
+    }
+    match /benBonusAwards/{docId} {
+      allow get, list: if isSignedIn() && hasBenSalary();
+      allow write: if false;
+    }
+    match /benChangeRequests/{docId} {
+      allow get, list: if isSignedIn() && (hasBenSalary() || hasScope('benefits', ['team', 'dept', 'all']));
+      allow write: if false;
+    }
+    match /benProposals/{docId} {
+      allow get, list: if isSignedIn() && (hasBenSalary() || hasScope('benefits', ['team', 'dept', 'all']));
+      allow write: if false;
+    }
+    match /benCycles/{docId} {
+      allow get, list: if isSignedIn() && hasBenSalary();
+      allow write: if false;
+    }
+    match /benEnrollments/{docId} {
+      allow get, list: if isSignedIn() && (hasBenSalary() || isSelfEmployee(existing().empId));
+      allow write: if false;
+    }
+    match /benAssignmentRules/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('benefits', 'view');
+      allow write: if false;
+    }
+    match /benBudgets/{docId} {
+      allow get, list: if isSignedIn() && hasBenSalary();
+      allow write: if false;
+    }
+    match /benBenchmarks/{docId} {
+      allow get, list: if isSignedIn() && hasBenSalary();
+      allow write: if false;
+    }
+    match /benAccessLog/{docId} {
+      allow get, list: if isSignedIn() && hasBenSalary();
+      allow write: if false;
+    }
+    match /benCompEvents/{docId} {
+      allow read, write: if false;
+    }
+
+    // --- Assets & Custody Module (server-only writes, strict value/charge & scope gates) ---
+    function hasAssetValue() {
+      return isSignedIn()
+        && request.auth.token.perms is map
+        && 'assets' in request.auth.token.perms
+        && request.auth.token.perms.assets is map
+        && request.auth.token.perms.assets.value == true;
+    }
+
+    function hasAssetCharge() {
+      return isSignedIn()
+        && request.auth.token.perms is map
+        && 'assets' in request.auth.token.perms
+        && request.auth.token.perms.assets is map
+        && request.auth.token.perms.assets.charge == true;
+    }
+
+    match /assetSettings/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('assets', 'view');
+      allow write: if false;
+    }
+    match /assetCategories/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('assets', 'view');
+      allow write: if false;
+    }
+    match /assetLocations/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('assets', 'view');
+      allow write: if false;
+    }
+    match /assetVendors/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('assets', 'view') && hasScope('assets', ['all', 'dept']);
+      allow write: if false;
+    }
+    match /assetItems/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('assets', 'view') && (
+        hasScope('assets', ['all', 'dept', 'team'])
+        || (existing().holder != null && isSelfEmployee(existing().holder.id))
+      );
+      allow write: if false;
+    }
+    match /assetCustody/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('assets', 'view') && (
+        hasScope('assets', ['all', 'dept', 'team'])
+        || isSelfEmployee(existing().holderId)
+      );
+      allow write: if false;
+    }
+    match /assetBadges/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('assets', 'view') && (
+        hasScope('assets', ['all', 'dept', 'team'])
+        || isSelfEmployee(existing().holderId)
+      );
+      allow write: if false;
+    }
+    match /assetStock/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('assets', 'view') && hasScope('assets', ['all', 'dept', 'team']);
+      allow write: if false;
+    }
+    match /assetStockMoves/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('assets', 'view') && hasScope('assets', ['all', 'dept']);
+      allow write: if false;
+    }
+    match /assetRequests/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('assets', 'view') && (
+        hasScope('assets', ['all', 'dept', 'team'])
+        || isSelfEmployee(existing().requesterEmpId)
+      );
+      allow write: if false;
+    }
+    match /assetReturns/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('assets', 'view') && (
+        hasScope('assets', ['all', 'dept', 'team'])
+        || isSelfEmployee(existing().empId)
+      );
+      allow write: if false;
+    }
+    match /assetIncidents/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('assets', 'view') && (
+        hasScope('assets', ['all', 'dept', 'team'])
+        || isSelfEmployee(existing().reportedByEmpId)
+      );
+      allow write: if false;
+    }
+    match /assetCharges/{docId} {
+      allow get, list: if isSignedIn() && (
+        hasAssetCharge()
+        || hasAssetValue()
+        || isSelfEmployee(existing().empId)
+      );
+      allow write: if false;
+    }
+    match /assetMaintenance/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('assets', 'view') && hasScope('assets', ['all', 'dept', 'team']);
+      allow write: if false;
+    }
+    match /assetAudits/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('assets', 'view') && (
+        hasScope('assets', ['all', 'dept'])
+        || existing().kind == 'CUSTODY_CONFIRMATION'
+      );
+      allow write: if false;
+    }
+    match /assetClearances/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('assets', 'view') && (
+        hasScope('assets', ['all', 'dept', 'team'])
+        || isSelfEmployee(existing().empId)
+      );
+      allow write: if false;
+    }
+    match /assetEvents/{docId} {
+      allow read, write: if false;
+    }
+    match /assetSyncConflicts/{docId} {
+      allow get, list: if isSignedIn() && hasPerm('assets', 'view') && hasScope('assets', ['all', 'dept']);
+      allow write: if false;
+    }
+
+    // --- Global Application Settings (readable by signed-in users, server-only writes) ---
+    match /appSettings/{docId} {
+      allow get, list: if isSignedIn();
+      allow write: if false;
+    }
+  }
+}
+

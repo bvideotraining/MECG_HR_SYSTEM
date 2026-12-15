@@ -1,0 +1,6 @@
+{
+  "name": "HR Main",
+  "description": "Centralized identity provider, employee directory, RBAC manager, and SSO launcher for a 16-module bilingual (English/Arabic) HRIS suite.",
+  "requestFramePermissions": ["camera", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

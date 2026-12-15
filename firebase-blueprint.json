@@ -1,0 +1,282 @@
+{
+  "entities": {
+    "ModuleRegistryEntry": {
+      "title": "Module Registry Entry",
+      "description": "Metadata for an HRIS module tile displayed in the HR Main launcher.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "maxLength": 64, "pattern": "^[a-z0-9_\\-]+$" },
+        "nameEn": { "type": "string", "maxLength": 120 },
+        "nameAr": { "type": "string", "maxLength": 120 },
+        "descriptionEn": { "type": "string", "maxLength": 240 },
+        "descriptionAr": { "type": "string", "maxLength": 240 },
+        "icon": { "type": "string", "maxLength": 64 },
+        "url": { "type": "string", "maxLength": 500 },
+        "internalRoute": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["active", "soon"] },
+        "order": { "type": "number" },
+        "color": { "type": "string", "maxLength": 32 }
+      },
+      "required": ["key", "nameEn", "nameAr", "icon", "url", "status", "order"]
+    },
+    "Role": {
+      "title": "Role",
+      "description": "RBAC role with per-module permission matrix and scope.",
+      "type": "object",
+      "properties": {
+        "nameEn": { "type": "string", "maxLength": 100 },
+        "nameAr": { "type": "string", "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 300 },
+        "isSystem": { "type": "boolean" },
+        "permissions": { "type": "object" },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["nameEn", "nameAr", "isSystem", "permissions"]
+    },
+    "UserAccount": {
+      "title": "User Account",
+      "description": "Identity account linked 1:1 with an employee record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "empId": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 254 },
+        "displayName": { "type": "string", "maxLength": 160 },
+        "roleIds": { "type": "array" },
+        "status": { "type": "string", "enum": ["ACTIVE", "SUSPENDED"] },
+        "claimsVersion": { "type": "number" },
+        "lastLoginAt": { "type": "string", "maxLength": 40 },
+        "loginHistory": { "type": "array" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["uid", "email", "roleIds", "status", "claimsVersion"]
+    },
+    "Employee": {
+      "title": "Employee",
+      "description": "Public directory and employment record.",
+      "type": "object",
+      "properties": {
+        "empNo": { "type": "string", "maxLength": 32 },
+        "nameEn": { "type": "string", "maxLength": 160 },
+        "nameAr": { "type": "string", "maxLength": 160 },
+        "photo": { "type": "string", "maxLength": 500 },
+        "gender": { "type": "string", "enum": ["MALE", "FEMALE", "OTHER", ""] },
+        "birthDate": { "type": "string", "maxLength": 20 },
+        "workEmail": { "type": "string", "maxLength": 254 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "deptId": { "type": "string", "maxLength": 128 },
+        "titleId": { "type": "string", "maxLength": 128 },
+        "levelId": { "type": "string", "maxLength": 128 },
+        "typeId": { "type": "string", "maxLength": 128 },
+        "managerId": { "type": "string", "maxLength": 128 },
+        "hireDate": { "type": "string", "maxLength": 20 },
+        "probationEnd": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["ACTIVE", "ON_LEAVE", "TERMINATED", "DRAFT"] },
+        "terminationDate": { "type": "string", "maxLength": 20 },
+        "terminationReason": { "type": "string", "maxLength": 500 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["empNo", "nameEn", "nameAr", "workEmail", "status"]
+    },
+    "EmployeePrivate": {
+      "title": "Employee Private Data",
+      "description": "Sensitive PII isolated from directory queries; requires employees.private permission.",
+      "type": "object",
+      "properties": {
+        "empId": { "type": "string", "maxLength": 128 },
+        "nationalId": { "type": "string", "maxLength": 64 },
+        "passportNo": { "type": "string", "maxLength": 64 },
+        "bankName": { "type": "string", "maxLength": 160 },
+        "bankAccount": { "type": "string", "maxLength": 80 },
+        "iban": { "type": "string", "maxLength": 64 },
+        "address": { "type": "string", "maxLength": 500 },
+        "emergencyContactName": { "type": "string", "maxLength": 160 },
+        "emergencyContactPhone": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["empId"]
+    },
+    "EmployeeDoc": {
+      "title": "Employee Document",
+      "description": "Metadata for an employee document record.",
+      "type": "object",
+      "properties": {
+        "empId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "category": { "type": "string", "maxLength": 64 },
+        "fileUrl": { "type": "string", "maxLength": 1000 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "uploadedBy": { "type": "string", "maxLength": 128 },
+        "uploadedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["empId", "title", "category", "fileUrl"]
+    },
+    "Department": {
+      "title": "Department",
+      "description": "Organizational unit with optional parent and head employee.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 32 },
+        "nameEn": { "type": "string", "maxLength": 120 },
+        "nameAr": { "type": "string", "maxLength": 120 },
+        "parentId": { "type": "string", "maxLength": 128 },
+        "headEmpId": { "type": "string", "maxLength": 128 },
+        "active": { "type": "boolean" }
+      },
+      "required": ["code", "nameEn", "nameAr", "active"]
+    },
+    "JobTitle": {
+      "title": "Job Title",
+      "description": "Job title linked to department and job level.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 32 },
+        "nameEn": { "type": "string", "maxLength": 120 },
+        "nameAr": { "type": "string", "maxLength": 120 },
+        "deptId": { "type": "string", "maxLength": 128 },
+        "levelId": { "type": "string", "maxLength": 128 },
+        "active": { "type": "boolean" }
+      },
+      "required": ["code", "nameEn", "nameAr", "active"]
+    },
+    "JobLevel": {
+      "title": "Job Level",
+      "description": "Seniority rank number and grade name.",
+      "type": "object",
+      "properties": {
+        "rank": { "type": "number" },
+        "gradeName": { "type": "string", "maxLength": 64 },
+        "nameEn": { "type": "string", "maxLength": 120 },
+        "nameAr": { "type": "string", "maxLength": 120 },
+        "active": { "type": "boolean" }
+      },
+      "required": ["rank", "gradeName", "nameEn", "nameAr", "active"]
+    },
+    "JobType": {
+      "title": "Job Type",
+      "description": "Employment engagement type (FULL_TIME, PART_TIME, PROJECT).",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 32 },
+        "nameEn": { "type": "string", "maxLength": 120 },
+        "nameAr": { "type": "string", "maxLength": 120 },
+        "active": { "type": "boolean" }
+      },
+      "required": ["code", "nameEn", "nameAr", "active"]
+    },
+    "SsoCode": {
+      "title": "SSO Code",
+      "description": "Short-lived (60s) single-use SSO authorization code bound to uid and module key.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "moduleKey": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "number" },
+        "expiresAt": { "type": "number" },
+        "consumedAt": { "type": "number" }
+      },
+      "required": ["uid", "moduleKey", "createdAt", "expiresAt"]
+    },
+    "Webhook": {
+      "title": "Webhook",
+      "description": "Outbound HTTP webhook endpoint notified on employee lifecycle events.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 120 },
+        "url": { "type": "string", "maxLength": 500 },
+        "events": { "type": "array" },
+        "active": { "type": "boolean" },
+        "lastStatus": { "type": "number" },
+        "lastDeliveredAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["name", "url", "events", "active"]
+    },
+    "AuditLog": {
+      "title": "Audit Log",
+      "description": "Immutable server-written audit entry recording before and after snapshots.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 254 },
+        "action": { "type": "string", "maxLength": 100 },
+        "entityType": { "type": "string", "maxLength": 64 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "before": { "type": "object" },
+        "after": { "type": "object" },
+        "timestamp": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["actorUid", "actorEmail", "action", "entityType", "entityId", "timestamp"]
+    },
+    "Counter": {
+      "title": "Counter",
+      "description": "Atomic sequence counter (e.g. EMP-0001 employee numbers).",
+      "type": "object",
+      "properties": {
+        "value": { "type": "number" },
+        "prefix": { "type": "string", "maxLength": 16 }
+      },
+      "required": ["value"]
+    }
+  },
+  "firestore": {
+    "/moduleRegistry/{moduleId}": {
+      "schema": { "$ref": "#/entities/ModuleRegistryEntry" },
+      "description": "Launcher module catalog."
+    },
+    "/roles/{roleId}": {
+      "schema": { "$ref": "#/entities/Role" },
+      "description": "System and custom RBAC roles."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "User accounts mapped 1:1 to employees."
+    },
+    "/employees/{empId}": {
+      "schema": { "$ref": "#/entities/Employee" },
+      "description": "Public employee directory records."
+    },
+    "/employeesPrivate/{empId}": {
+      "schema": { "$ref": "#/entities/EmployeePrivate" },
+      "description": "Sensitive employee PII requiring employees.private permission."
+    },
+    "/employeeDocs/{docId}": {
+      "schema": { "$ref": "#/entities/EmployeeDoc" },
+      "description": "Employee document metadata."
+    },
+    "/departments/{deptId}": {
+      "schema": { "$ref": "#/entities/Department" },
+      "description": "Organizational department hierarchy."
+    },
+    "/jobTitles/{titleId}": {
+      "schema": { "$ref": "#/entities/JobTitle" },
+      "description": "Job title master data."
+    },
+    "/jobLevels/{levelId}": {
+      "schema": { "$ref": "#/entities/JobLevel" },
+      "description": "Job level ranks and grades."
+    },
+    "/jobTypes/{typeId}": {
+      "schema": { "$ref": "#/entities/JobType" },
+      "description": "Employment engagement types."
+    },
+    "/ssoCodes/{codeId}": {
+      "schema": { "$ref": "#/entities/SsoCode" },
+      "description": "Server-only single-use SSO codes."
+    },
+    "/webhooks/{webhookId}": {
+      "schema": { "$ref": "#/entities/Webhook" },
+      "description": "Outbound webhook subscriptions."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Server-only immutable audit trail."
+    },
+    "/counters/{counterId}": {
+      "schema": { "$ref": "#/entities/Counter" },
+      "description": "Transactional sequence counters."
+    }
+  }
+}
